@@ -1,0 +1,2 @@
+-r requirements.txt
+pandas        # solo para regenerar la base semilla con cargar_datos.py
