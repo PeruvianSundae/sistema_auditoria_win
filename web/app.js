@@ -30,6 +30,19 @@ async function api(path, body) {
   return j;
 }
 function toast(m, err) { clearTimeout(TOAST); $$(".toast").forEach(e => e.remove()); const d = document.createElement("div"); d.className = "toast" + (err ? " err" : ""); d.textContent = m; document.body.appendChild(d); TOAST = setTimeout(() => d.remove(), err ? 6500 : 3200); }
+/* Descargas de reportes: con fetch, para mostrar el error del servidor en vez de guardar un JSON como «descarga fallida». */
+document.addEventListener("click", async e => {
+  const a = e.target.closest && e.target.closest('a[download][href^="/api/reporte."]'); if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault(); if (a.dataset.bajando) return; a.dataset.bajando = "1"; toast("Generando el informe…");
+  try {
+    const r = await fetch(a.getAttribute("href"));
+    if (r.status === 401) { S.user = null; vLogin(); throw new Error("tu sesión expiró; vuelve a ingresar y descárgalo de nuevo"); }
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `el servidor respondió ${r.status}`); }
+    const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(r.headers.get("Content-Disposition") || ""), nom = m ? decodeURIComponent(m[1]) : a.getAttribute("href").split("?")[0].split("/").pop();
+    const url = URL.createObjectURL(await r.blob()), x = document.createElement("a"); x.href = url; x.download = nom; document.body.appendChild(x); x.click(); x.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000); toast("Informe descargado: " + nom);
+  } catch (er) { toast("No se pudo generar el informe: " + er.message, 1); } finally { delete a.dataset.bajando; }
+});
 function modal(html) { const m = document.createElement("div"); m.className = "mask"; m.innerHTML = `<div class="modal">${html}</div>`; m.onclick = e => { if (e.target === m) m.remove(); }; document.body.appendChild(m); return m; }
 const view = h => { const v = $("#view"); if (v) { v.innerHTML = h; window.scrollTo(0, 0); } };
 const skel = () => `<div class="grid g3"><div class="card"><div class="sk" style="width:60%"></div><div class="sk mt" style="height:34px"></div></div><div class="card"><div class="sk" style="width:50%"></div><div class="sk mt" style="height:34px"></div></div><div class="card"><div class="sk" style="width:70%"></div><div class="sk mt" style="height:34px"></div></div></div>`;
@@ -109,46 +122,104 @@ NAVS.supervisor = NAVS.admin.filter(n => n[0] !== "base");
 const dmy = s => s ? fdate(s) : "—";
 
 /* ---------- audio: se escucha en segundo plano; la transcripción NO se muestra ---------- */
-const AUD = { canales: null, ncan: 0, file: null, worker: null };
+const AUD = { canales: null, ncan: 0, file: null, lectura: null };
 const audioBox = () => `<input type="file" id="audio" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac,.webm" hidden>
   <div class="drop" id="drop" tabindex="0" role="button">${ico("up")}<b id="dn">Toca para elegir el audio o arrástralo aquí</b><span class="mini" id="di">MP3, WAV, M4A u OGG</span></div>
   <div class="fl mt" id="aopt" hidden><label class="f">Calidad de reconocimiento de voz<select id="msel"><option value="Xenova/whisper-tiny">Rápida</option><option value="Xenova/whisper-base" selected>Equilibrada</option><option value="Xenova/whisper-small">Precisa (más lenta)</option></select></label>
    <label class="f" id="csw" hidden>Audio estéreo: canal del asesor<select id="csel"><option value="0">Izquierdo = asesor</option><option value="1">Derecho = asesor</option><option value="mix">Mezclar (sin separar)</option></select></label></div>
-  <div class="prog" id="prog" hidden><i id="progi"></i></div><div class="mini" id="ast" style="margin-top:6px"></div>
+  <div class="mini" id="vz" style="margin-top:6px"></div><div class="prog" id="prog" hidden><i id="progi"></i></div><div class="mini" id="ast" style="margin-top:6px"></div>
   <details class="tr" style="margin-top:12px"><summary class="mini">¿Problemas con el audio? Usar una transcripción escrita</summary><textarea id="tx" style="min-height:130px;margin-top:8px" placeholder="ASESOR: …&#10;CLIENTE: …"></textarea></details>`;
 function audioInit() {
-  const drop = $("#drop"), inp = $("#audio"); AUD.canales = null; AUD.file = null;
+  const drop = $("#drop"), inp = $("#audio"); AUD.canales = null; AUD.file = null; AUD.lectura = null;
   drop.onclick = () => inp.click(); drop.onkeydown = e => { if (e.key === "Enter" || e.key === " ") inp.click(); };
   drop.ondragover = e => { e.preventDefault(); drop.classList.add("on"); }; drop.ondragleave = () => drop.classList.remove("on");
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove("on"); if (e.dataTransfer.files[0]) cargarAudio(e.dataTransfer.files[0]); };
   inp.onchange = e => { if (e.target.files[0]) cargarAudio(e.target.files[0]); };
+  $("#msel").onchange = () => precargar();
 }
-async function cargarAudio(file) {
-  AUD.file = file; AUD.canales = null; $("#dn").textContent = file.name; $("#di").textContent = "Leyendo audio…";
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext, c = new Ctx({ sampleRate: 16000 }), buf = await c.decodeAudioData(await file.arrayBuffer()); c.close();
+/* Un solo motor de voz (worker) para toda la sesión: el modelo se descarga y carga una vez, y empieza a prepararse al elegir el audio o la calidad. */
+const RAPIDO = "Xenova/whisper-tiny", ETAPA = { carga: "carga del motor de voz", descarga: "descarga del modelo de voz", transcripcion: "transcripción" };
+const VOZ = { w: null, n: 0, listos: {}, oyentes: new Set() };
+const fmtSeg = s => s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`;
+function motorVoz() {
+  if (VOZ.w) return VOZ.w;
+  const w = new Worker("/asr-worker.js", { type: "module" });
+  w.onmessage = e => { const d = e.data; if (d.tipo === "cargado") VOZ.listos[d.modelo] = 1; VOZ.oyentes.forEach(f => f(d)); avisoVoz(d); };
+  w.onerror = e => { if (e.preventDefault) e.preventDefault(); apagarVoz(); const d = { tipo: "error", todos: true, etapa: "carga", mensaje: e.message || "no se pudo cargar el motor de voz (¿hay internet?)" }; VOZ.oyentes.forEach(f => f(d)); avisoVoz(d); };
+  return VOZ.w = w;
+}
+function apagarVoz() { if (VOZ.w) VOZ.w.terminate(); VOZ.w = null; VOZ.listos = {}; }
+function precargar() { if ((S.meta && S.meta.asr) || !$("#msel")) return; try { motorVoz().postMessage({ tipo: "cargar", modelo: $("#msel").value }); } catch (e) { } }
+function avisoVoz(d) {   // estado de la precarga, solo si no hay una transcripción en curso (esa usa la barra de progreso)
+  const z = $("#vz"); if (!z || VOZ.oyentes.size || !$("#msel") || (d.modelo && d.modelo !== $("#msel").value)) return;
+  if (d.tipo === "descarga") z.textContent = `Preparando el reconocimiento de voz: ${d.mb.toFixed(0)} de ${d.total.toFixed(0)} MB (solo la primera vez)`;
+  else if (d.tipo === "cargado") z.textContent = "Reconocimiento de voz listo.";
+  else if (d.tipo === "error") z.textContent = "No se pudo preparar el reconocimiento de voz; se reintentará al analizar.";
+}
+async function a16k(file) {   // decodifica a 16 kHz; Safari puede ignorar sampleRate y entonces se remuestrea
+  const Ctx = window.AudioContext || window.webkitAudioContext; let c, buf; try { c = new Ctx({ sampleRate: 16000 }); } catch (e) { c = new Ctx(); }
+  try { buf = await c.decodeAudioData(await file.arrayBuffer()); } finally { if (c.close) c.close(); }
+  if (buf.sampleRate === 16000) return buf;
+  const O = window.OfflineAudioContext || window.webkitOfflineAudioContext, o = new O(buf.numberOfChannels, Math.ceil(buf.duration * 16000), 16000), s = o.createBufferSource();
+  s.buffer = buf; s.connect(o.destination); s.start(0); return o.startRendering();
+}
+function cargarAudio(file) {
+  AUD.file = file; AUD.canales = null; AUD.identicos = false; $("#dn").textContent = file.name; $("#di").textContent = "Leyendo audio…"; precargar();
+  const yo = AUD.lectura = a16k(file).then(buf => {
+    if (AUD.lectura !== yo) return;
     AUD.ncan = Math.min(buf.numberOfChannels, 2); AUD.canales = Array.from({ length: AUD.ncan }, (_, i) => buf.getChannelData(i).slice()); AUD.identicos = false;
     if (AUD.ncan === 2) { const a = AUD.canales[0], b = AUD.canales[1]; let sab = 0, saa = 0, sbb = 0; for (let i = 0; i < a.length; i += 40) { sab += a[i] * b[i]; saa += a[i] * a[i]; sbb += b[i] * b[i]; }
       if (sab / Math.sqrt(saa * sbb + 1e-12) > 0.98) { AUD.ncan = 1; AUD.canales = [a]; AUD.identicos = true; } }          // estéreo con el mismo sonido en ambos canales = mono
+    if (!$("#di")) return;
     $("#di").textContent = `${Math.floor(buf.duration / 60)} min ${Math.round(buf.duration % 60)} s · ${(file.size / 1048576).toFixed(1)} MB · ${AUD.identicos ? "estéreo con canales idénticos (se trata como mono)" : AUD.ncan === 2 ? "estéreo" : "mono"}`;
     $("#aopt").hidden = false; $("#csw").hidden = AUD.ncan < 2;
     if (AUD.identicos) $("#ast").textContent = "Asesor y cliente están en el mismo canal: el bot estimará quién habla por el contenido y marcará la venta para que el supervisor la confirme.";
-  } catch (e) { $("#di").textContent = "No se pudo leer este audio. Prueba con MP3, WAV o M4A."; }
+  }).catch(() => { if (AUD.lectura === yo && $("#di")) $("#di").textContent = "No se pudo leer este audio. Prueba con MP3, WAV o M4A."; });
 }
-function progreso(txt, pct) { $("#prog").hidden = false; $("#progi").style.width = Math.max(3, pct) + "%"; $("#ast").textContent = txt; }
-function escuchar() {
+function progreso(txt, pct) { if (!$("#prog")) return; $("#prog").hidden = false; $("#progi").style.width = Math.max(3, Math.min(100, pct)) + "%"; $("#ast").textContent = txt; }
+async function escuchar() {
   const manual = ($("#tx") && $("#tx").value || "").trim();
-  if (manual) return Promise.resolve(manual);
-  if (!AUD.file) return Promise.reject(new Error("Sube el audio de la llamada"));
-  if (S.meta && S.meta.asr) { progreso("Escuchando el audio…", 40); return fetch("/api/transcribir", { method: "POST", headers: { "X-Filename": AUD.file.name, "X-Canal-Asesor": AUD.identicos ? "mix" : ($("#csel") ? $("#csel").value : "0") }, body: AUD.file }).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j.texto; }); }
-  if (!AUD.canales) return Promise.reject(new Error("El audio todavía se está leyendo; espera un momento"));
-  const sel = AUD.ncan === 2 ? $("#csel").value : "mix", sep = AUD.ncan === 2 && sel !== "mix"; let canales = AUD.canales.map(c => c.slice());
+  if (manual) return manual;
+  if (!AUD.file) throw new Error("Sube el audio de la llamada");
+  if (AUD.lectura) { progreso("Leyendo el audio…", 2); await AUD.lectura; }       // espera a que termine de decodificarse
+  if (S.meta && S.meta.asr) {
+    try { progreso("Escuchando el audio en el servidor…", 40);
+      const r = await fetch("/api/transcribir", { method: "POST", headers: { "X-Filename": AUD.file.name, "X-Canal-Asesor": AUD.identicos ? "mix" : ($("#csel") ? $("#csel").value : "0") }, body: AUD.file });
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || `el servidor respondió ${r.status}`); return j.texto;
+    } catch (e) { if (!AUD.canales) throw e; toast(`El servidor no pudo transcribir (${e.message}): se escuchará en este equipo.`, 1); }   // plan B: el navegador
+  }
+  if (!AUD.canales) throw new Error("no se pudo leer este audio; prueba con MP3, WAV o M4A");
+  const sel = AUD.ncan === 2 ? $("#csel").value : "mix", sep = AUD.ncan === 2 && sel !== "mix"; let canales = AUD.canales;
   if (!sep) { const n = canales[0].length, mono = new Float32Array(n); for (let i = 0; i < n; i++) { let t = 0; for (const c of canales) t += c[i]; mono[i] = t / canales.length; } canales = [mono]; }
+  const ventanas = canales.map(c => Transcripcion.segmentar(c, 16000)), unir = r => Transcripcion.unirCanales(r, sep ? +sel : null);
+  if (!ventanas.some(v => v.length)) throw new Error("no se detectó voz en el audio");
+  const modelo = $("#msel").value;
+  try { return unir(await oirEnNavegador(canales, ventanas, modelo)); } catch (e) {
+    if (modelo === RAPIDO) throw e;
+    apagarVoz(); toast(`Falló la ${e.message}. Reintentando con la calidad «Rápida»…`, 1);
+    try { return unir(await oirEnNavegador(canales, ventanas, RAPIDO)); } catch (e2) { throw new Error(`${e2.message}; también falló con la calidad «Rápida»`); }
+  }
+}
+function oirEnNavegador(canales, ventanas, modelo) {
   return new Promise((res, rej) => {
-    let w; try { w = new Worker("/asr-worker.js", { type: "module" }); } catch (e) { return rej(e); } AUD.worker = w; progreso("Preparando el reconocimiento de voz…", 3);
-    w.onmessage = e => { const d = e.data; if (d.tipo === "descarga") progreso(`Preparando el reconocimiento de voz… ${Math.round(d.pct)}% (solo la primera vez)`, d.pct * .5); else if (d.tipo === "estado") progreso("Escuchando el audio…", 70);
-      else if (d.tipo === "listo") { w.terminate(); res(Transcripcion.unirCanales(d.resultados, sep ? +sel : null)); } else if (d.tipo === "error") { w.terminate(); rej(new Error(d.mensaje)); } };
-    w.onerror = e => rej(new Error(e.message || "no se pudo cargar el motor de voz")); w.postMessage({ canales, modelo: $("#msel").value }, canales.map(c => c.buffer));
+    let w; try { w = motorVoz(); } catch (e) { return rej(new Error(`${ETAPA.carga}: ${e.message || e}`)); }
+    const id = ++VOZ.n, rap = modelo === RAPIDO ? " (Rápida)" : ""; let etapa = VOZ.listos[modelo] ? "transcripcion" : "descarga", ult = Date.now(), t0 = ult, nv = 0, timer = 0;
+    const fin = (f, x) => { clearInterval(timer); VOZ.oyentes.delete(oir); f(x); };
+    const oir = d => {
+      if (d.tipo === "descarga") { if (d.modelo === modelo) { ult = Date.now(); progreso(`Descargando el reconocimiento de voz${rap}: ${d.mb.toFixed(0)} de ${d.total.toFixed(0)} MB (solo la primera vez)`, 3 + d.pct * .27); } }
+      else if (d.tipo === "error") { if (d.todos || d.id === id) fin(rej, new Error(`${ETAPA[d.etapa] || d.etapa}: ${d.mensaje}`)); }
+      else if (d.id !== id) return;
+      else if (d.tipo === "estado") { etapa = "transcripcion"; ult = t0 = Date.now(); progreso(`Escuchando ${fmtSeg(d.total)} de voz${rap}…`, 30); }
+      else if (d.tipo === "avance") { ult = Date.now(); nv++; const falta = d.hecho ? (d.total - d.hecho) * (ult - t0) / 1000 / d.hecho : 0;
+        progreso(`Escuchando el audio${d.ncan > 1 ? ` (canal ${d.canal + 1} de ${d.ncan})` : ""}${rap}: ${fmtSeg(d.hecho)} de ${fmtSeg(d.total)} de voz · faltan ~${fmtSeg(falta)}`, 30 + 58 * d.hecho / (d.total || 1)); }
+      else if (d.tipo === "listo") fin(res, d.resultados);
+    };
+    VOZ.oyentes.add(oir);
+    timer = setInterval(() => {   // vigilante: si el motor deja de dar señales, se detiene y se informa la etapa
+      const lim = etapa === "transcripcion" ? Math.max(90, nv ? 6 * (ult - t0) / 1000 / nv : 0) : 120;
+      if ((Date.now() - ult) / 1000 > lim) { apagarVoz(); fin(rej, new Error(`${ETAPA[etapa]}: sin respuesta en ${Math.round(lim)} s`)); }
+    }, 2000);
+    w.postMessage({ tipo: "transcribir", id, modelo, canales, ventanas, sr: 16000 });
   });
 }
 const fallaAudio = e => new Error("No se pudo escuchar el audio (" + (e.message || e) + "). Revisa tu conexión —el reconocimiento de voz se descarga la primera vez— o usa la transcripción escrita.");

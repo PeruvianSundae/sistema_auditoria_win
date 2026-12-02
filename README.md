@@ -11,8 +11,9 @@ Contratos (validaciones de los asesores) · Reportes (Excel y PDF) · Base de da
 
 ## Ejecutar en local
 ```
-python servidor.py        # http://127.0.0.1:8000  (sin login en local)
-python -m unittest discover -s tests -v   # 37 pruebas
+pip install -r requirements.txt           # una vez: openpyxl y reportlab (sin ellos los reportes Excel/PDF fallan)
+python servidor.py        # http://127.0.0.1:8000
+python -m unittest discover -s tests -v   # 46 pruebas
 ```
 Para desarrollo: `pip install -r requirements-dev.txt`.
 ## Publicar con una URL desde GitHub
