@@ -1,6 +1,6 @@
 """Servidor web del sistema (solo biblioteca estándar). Local:  python servidor.py   -> http://127.0.0.1:8000
 Nube (Render, Railway, Fly…): variables  PORT, DB_PATH, AUDITORIA_USUARIOS, AUDITORIA_SECRET  (ver DESPLIEGUE.md)."""
-import argparse, json, mimetypes, os, re, secrets, shutil, tempfile, time
+import argparse, importlib.util, json, mimetypes, os, re, secrets, shutil, tempfile, time, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -100,6 +100,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             self._json({"error": str(e)}, 400)
         except Exception as e:  # noqa
+            traceback.print_exc()
             self._json({"error": f"Error interno: {e}"}, 500)
         finally:
             con.close()
@@ -218,10 +219,14 @@ class Handler(BaseHTTPRequestHandler):
             if ruta == "/api/conocimiento":
                 return servicio.conocimiento(con)
             if ruta in ("/api/reporte.xlsx", "/api/reporte.pdf"):
-                tag = time.strftime("%Y%m%d")
-                if ruta.endswith("xlsx"):
-                    return ("bin", reportes.excel(con, q), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"informe_calidad_WIN_{tag}.xlsx")
-                return ("bin", reportes.pdf(con, q), "application/pdf", f"informe_calidad_WIN_{tag}.pdf")
+                tag, xlsx = time.strftime("%Y%m%d"), ruta.endswith("xlsx")
+                try:
+                    if xlsx:
+                        return ("bin", reportes.excel(con, q), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"informe_calidad_WIN_{tag}.xlsx")
+                    return ("bin", reportes.pdf(con, q), "application/pdf", f"informe_calidad_WIN_{tag}.pdf")
+                except ImportError as e:   # reportlab / openpyxl sin instalar: decirlo claro en vez de un 500 genérico
+                    falta = (e.name or ("openpyxl" if xlsx else "reportlab")).split(".")[0]
+                    raise Error(f"Falta instalar {falta}: pip install -r requirements.txt", 501)
             if ruta == "/api/dashboard":
                 return servicio.dashboard(con, q)
             if ruta == "/api/asesores":
@@ -347,6 +352,9 @@ def main():
     if "SUPERVISOR" not in AUTH.usuarios:      # acceso del supervisor: usuario SUPERVISOR y su DNI como clave (cámbiala con AUDITORIA_CLAVE_SUPERVISOR)
         AUTH.agregar("SUPERVISOR", os.environ.get("AUDITORIA_CLAVE_SUPERVISOR", "60431749"), "admin")
     preparar_db(DB)
+    faltan = [m for m in ("openpyxl", "reportlab") if importlib.util.find_spec(m) is None]
+    if faltan:
+        print(f"AVISO: falta instalar {', '.join(faltan)} (reportes Excel/PDF). Ejecuta: pip install -r requirements.txt")
     if hojas.configurado():
         hojas.iniciar_worker(DB)
     srv = ThreadingHTTPServer((a.host, a.puerto), Handler)

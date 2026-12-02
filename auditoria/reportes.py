@@ -4,6 +4,7 @@
 Las fechas se leen y escriben como fechas reales (dd/mm/aaaa)."""
 import io, os, time
 from datetime import date, datetime, timedelta
+from xml.sax.saxutils import escape as _x   # Paragraph de ReportLab interpreta marcado: «a<b» o «<br>» lo rompen
 from . import config as C, servicio
 
 AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -207,10 +208,10 @@ def pdf(con, f):
 
     logo = os.path.join(AQUI, "web", "assets", "icon-192.png"); el = []
     cab = Table([[Image(logo, 1.7 * cm, 1.7 * cm) if os.path.exists(logo) else "", [Paragraph(f"Informe {NOMBRE[r['periodo']]} de calidad y auditoría legal", ParagraphStyle("t", parent=st["Title"], fontSize=19, alignment=0, textColor=oscuro, spaceAfter=2)),
-        Paragraph(f"<b>{r['etiqueta']}</b>" + (f" · {fmt(r['desde'])} a {fmt(r['hasta'])}" if r["desde"] else ""), N), Paragraph(f"Alcance: {X['alcance']} · Generado el {datetime.now().strftime('%d/%m/%Y %H:%M')}", ParagraphStyle("s", parent=N, textColor=mut, fontSize=8.5))]]], colWidths=[2.1 * cm, 15.4 * cm])
+        Paragraph(f"<b>{_x(r['etiqueta'])}</b>" + (f" · {fmt(r['desde'])} a {fmt(r['hasta'])}" if r["desde"] else ""), N), Paragraph(f"Alcance: {_x(X['alcance'])} · Generado el {datetime.now().strftime('%d/%m/%Y %H:%M')}", ParagraphStyle("s", parent=N, textColor=mut, fontSize=8.5))]]], colWidths=[2.1 * cm, 15.4 * cm])
     cab.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")])); el += [cab, Spacer(1, 6)]
     el += [Paragraph("1. Resumen ejecutivo", H2), tabla([["Indicador", "Actual", "Anterior", "Variación", "Meta", "Estado"]] + [[k[0], "—" if k[1] is None else f"{k[1]:g}", "—" if k[2] is None else f"{k[2]:g}", sg(k[3]), k[4], k[5]] for k in X["kpis"]], [6.4 * cm, 2.1 * cm, 2.3 * cm, 2.2 * cm, 2.2 * cm, 2.3 * cm], 5),
-           Paragraph("Variación = periodo actual − periodo anterior (mismo número de días inmediatamente previo).", ParagraphStyle("p", parent=N, textColor=mut, fontSize=8)), Paragraph("2. Hallazgos clave", H2)] + [Paragraph(t, BUL, bulletText="•") for t in X["hallazgos"]]
+           Paragraph("Variación = periodo actual − periodo anterior (mismo número de días inmediatamente previo).", ParagraphStyle("p", parent=N, textColor=mut, fontSize=8)), Paragraph("2. Hallazgos clave", H2)] + [Paragraph(_x(t), BUL, bulletText="•") for t in X["hallazgos"]]
     pts = cur["diario"] if len(cur["diario"]) > 1 else []
     if len(pts) > 1:
         dr = Drawing(480, 150); lc = HorizontalLineChart(); lc.x, lc.y, lc.width, lc.height = 30, 22, 430, 108; lc.data = [[x["nota"] for x in pts]]
@@ -223,15 +224,15 @@ def pdf(con, f):
     if cur["n"]:
         el += [Paragraph("5. Scorecard por asesor", H2), tabla([["Asesor", "Supervisor", "Ventas", "Nota", "Var.", "Meta"]] + [[a["nombre"].title()[:28], a["supervisor"].title()[:24], a["n"], a["nota"], sg(round(a["nota"] - pa[a["id"]]["nota"], 1)) if a["id"] in pa else "—", a["estado_meta"]] for a in sorted(cur["asesores"], key=lambda a: -a["nota"])], [5.4 * cm, 4.9 * cm, 1.5 * cm, 1.5 * cm, 1.4 * cm, 2.6 * cm], 5),
                Paragraph("Con pocas ventas por asesor, las notas individuales son orientativas.", ParagraphStyle("p2", parent=N, textColor=mut, fontSize=8)),
-               KeepTogether([Paragraph("6. Criterios que más se incumplen y sus causas", H2), tabla([["Criterio", "% NO", "Resta (pts)", "Motivo más frecuente"]] + [[Paragraph(c["nombre"], N), f"{c['pct_no']}%", c["impacto"] if c["impacto"] is not None else "—", Paragraph(c["motivo"] or "", N)] for c in cur["criterios"][:8]], [6 * cm, 1.8 * cm, 2.2 * cm, 7.4 * cm])])]
+               KeepTogether([Paragraph("6. Criterios que más se incumplen y sus causas", H2), tabla([["Criterio", "% NO", "Resta (pts)", "Motivo más frecuente"]] + [[Paragraph(_x(c["nombre"]), N), f"{c['pct_no']}%", c["impacto"] if c["impacto"] is not None else "—", Paragraph(_x(c["motivo"] or ""), N)] for c in cur["criterios"][:8]], [6 * cm, 1.8 * cm, 2.2 * cm, 7.4 * cm])])]
     el += [Paragraph("7. Auditoría legal (contratos validados)", H2)]
     if lg["total"]:
         el += [tabla([["Enviados", "Aprobados", "Observados", "Rechazados", "% aprobados", "Contrato prom.", "Cliente entendible"], [lg["total"], lg["aprobadas"], lg["observadas"], lg["rechazadas"], f"{lg['pct_aprobadas']}%", f"{lg['contrato_prom']}%", "—" if lg["claridad_prom"] is None else f"{lg['claridad_prom']}%"]], [2.2 * cm, 2.4 * cm, 2.5 * cm, 2.5 * cm, 2.4 * cm, 2.7 * cm, 2.8 * cm], 1)]
-        if lg["fallas"]: el += [Spacer(1, 6), tabla([["Cláusula más incumplida", "Veces"]] + [[Paragraph(n, N), c] for n, c in lg["fallas"]], [14 * cm, 3 * cm])]
+        if lg["fallas"]: el += [Spacer(1, 6), tabla([["Cláusula más incumplida", "Veces"]] + [[Paragraph(_x(n), N), c] for n, c in lg["fallas"]], [14 * cm, 3 * cm])]
         el += [Spacer(1, 6), tabla([["Fecha", "Asesor", "Estado", "Contrato", "Entendible"]] + [[fmt(v["fecha"]), v["asesor"].title()[:30], v["final"], f"{v['pct_contrato']:.0f}%", "—" if v["claridad"] is None else f"{v['claridad']:.0f}%"] for v in lg["filas"][:20]], [2.6 * cm, 6.4 * cm, 3 * cm, 2.6 * cm, 2.8 * cm], 2)]
     else:
         el += [Paragraph("No hay contratos enviados en el periodo.", N)]
-    el += [Paragraph("8. Recomendaciones", H2)] + [Paragraph(t, BUL, bulletText=str(i)) for i, t in enumerate(X["recomendaciones"], 1)]
+    el += [Paragraph("8. Recomendaciones", H2)] + [Paragraph(_x(t), BUL, bulletText=str(i)) for i, t in enumerate(X["recomendaciones"], 1)]
     el += [Paragraph("Metodología", H2), Paragraph(f"Nota de calidad 0–100 con 15 criterios en 4 pilares; niveles: Excelente ≥ 85, Aceptable 70–84, Deficiente &lt; 70. Metas: nota ≥ {C.META_NOTA:g} (cumplida), ≥ {C.META_SUPERADA:g} (superada); ventas con nota baja ≤ {C.META_DEFICIENTES:g}%. "
            "Auditoría legal: aprobado si el contrato cumple ≥ 70%, ≥ 80% de las respuestas del cliente se entienden y se cumplen las cláusulas críticas. No se incluyen datos personales del cliente." + (" La base incluye datos simulados con IA." if X["simulados"] else ""), ParagraphStyle("m", parent=N, fontSize=8.5, textColor=mut))]
     SimpleDocTemplate(b, pagesize=A4, leftMargin=1.6 * cm, rightMargin=1.6 * cm, topMargin=1.5 * cm, bottomMargin=1.6 * cm, title="Informe de calidad y auditoría legal · WIN").build(el, canvasmaker=Num)

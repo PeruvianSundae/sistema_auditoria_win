@@ -21,7 +21,7 @@ def transcribir(ruta_audio, modelo="small", idioma="es"):
     from faster_whisper import WhisperModel
     if _modelo is None:
         _modelo = WhisperModel(modelo, device="cpu", compute_type="int8")
-    segs, _ = _modelo.transcribe(ruta_audio, language=idioma, vad_filter=True)
+    segs, _ = _modelo.transcribe(ruta_audio, language=idioma, vad_filter=True, beam_size=1, condition_on_previous_text=False)
     return "\n".join(s.text.strip() for s in segs)
 
 
@@ -106,7 +106,8 @@ def _whisper(modelo="small"):
     import numpy as np
     if _modelo is None: _modelo = WhisperModel(modelo, device="cpu", compute_type="int8")
     def f(pcm):
-        segs, _ = _modelo.transcribe(np.frombuffer(pcm.tobytes(), dtype="float32"), language="es", vad_filter=True)
+        segs, _ = _modelo.transcribe(np.frombuffer(pcm.tobytes(), dtype="float32"), language="es", vad_filter=True,
+                                      beam_size=1, condition_on_previous_text=False)   # más rápido y sin repetir texto inventado
         return [dict(ini=s.start, fin=s.end, texto=s.text.strip()) for s in segs]
     return f
 
