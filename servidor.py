@@ -349,7 +349,7 @@ def main():
     a = ap.parse_args()
     DB = a.db
     AUTH = A.Auth(os.environ.get("AUDITORIA_USUARIOS", ""), os.environ.get("AUDITORIA_SECRET"))
-    if "SUPERVISOR" not in AUTH.usuarios:      # acceso del supervisor: usuario SUPERVISOR y su DNI como clave (cámbiala con AUDITORIA_CLAVE_SUPERVISOR)
+    if "SUPERVISOR" not in AUTH.usuarios:      # clave de demostración, inventada y pública: al publicar define AUDITORIA_CLAVE_SUPERVISOR
         AUTH.agregar("SUPERVISOR", os.environ.get("AUDITORIA_CLAVE_SUPERVISOR", "60431749"), "admin")
     preparar_db(DB)
     faltan = [m for m in ("openpyxl", "reportlab") if importlib.util.find_spec(m) is None]

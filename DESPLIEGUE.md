@@ -14,7 +14,7 @@ git branch -M main
 git remote add origin https://github.com/TU_USUARIO/auditoria-win.git
 git push -u origin main
 ```
-GitHub Actions ejecutará las 37 pruebas automáticamente en cada push (pestaña **Actions**).
+GitHub Actions ejecutará todas las pruebas automáticamente en cada push (pestaña **Actions**).
 
 ## 2. Publicar en Render (gratis para probar)
 1. Entra a render.com → **New → Blueprint** → conecta tu cuenta de GitHub → elige `auditoria-win`.
@@ -27,9 +27,11 @@ GitHub Actions ejecutará las 37 pruebas automáticamente en cada push (pestaña
 - **Persistencia:** en el plan gratis el disco se borra al redesplegar y el servicio «duerme» tras 15 min sin uso (el primer acceso tarda ~30 s).
   Para producción usa el plan **Starter** y activa el bloque `disk` de `render.yaml` (así las auditorías nuevas se conservan).
   Para muchos usuarios simultáneos o historial grande, el siguiente paso es migrar SQLite a PostgreSQL.
-- **Privacidad (Ley 29733):** mantén el repositorio **privado** y no subas audios ni datos reales de clientes a GitHub.
+- **Privacidad (Ley 29733):** este repositorio es público y solo trae datos simulados. Para usarlo con una empresa real, trabaja en una
+  copia **privada** y, aun así, no subas audios ni datos reales de clientes a GitHub.
   Los audios se transcriben en el navegador del usuario y no se envían al servidor.
-- **Seguridad:** HTTPS lo pone Render. Cambia las claves de `AUDITORIA_USUARIOS` cuando alguien deje el equipo.
+- **Seguridad:** HTTPS lo pone Render. **Antes de publicar, define `AUDITORIA_CLAVE_SUPERVISOR` y `AUDITORIA_SAL`:** los valores que
+  trae el código son de demostración y cualquiera puede leerlos aquí. Cambia las claves cuando alguien deje el equipo.
 - **Transcripción de audio:** el navegador descarga la librería (jsDelivr) y el modelo Whisper (Hugging Face) la primera vez: necesita internet.
   En celulares antiguos usa la calidad «Rápida».
 
@@ -39,11 +41,11 @@ El `Dockerfile` funciona igual en Railway, Fly.io, Koyeb o un VPS: define `AUDIT
 ## Variables de entorno (Render → Environment)
 | Variable | Para qué |
 |---|---|
-| `AUDITORIA_CLAVE_SUPERVISOR` | Clave del usuario SUPERVISOR (por defecto su DNI). Cámbiala antes de la muestra real |
+| `AUDITORIA_CLAVE_SUPERVISOR` | Clave del usuario SUPERVISOR. **Obligatoria al publicar:** sin ella queda la clave de demostración (inventada) que está en el código |
 | `AUDITORIA_USUARIOS` | Usuarios extra: `admin=Clave|admin;otro=Clave2|admin` |
 | `META_NOTA` / `META_SUPERADA` / `META_DEFICIENTES` | Metas de gestión (por defecto 85, 90 y 10 %) |
 | `SHEETS_CALIDAD_URL` / `SHEETS_LEGAL_URL` / `SHEETS_SECRETO` | Conexión con Google Sheets (ver `GOOGLE_SHEETS.md`) |
-| `AUDITORIA_SAL` | Cambia las claves de los supervisores de equipo (`python credenciales.py` las muestra) |
+| `AUDITORIA_SAL` | Texto secreto del que salen las claves de los supervisores de equipo (`python credenciales.py` las muestra). **Obligatoria al publicar:** sin ella se pueden calcular con este código |
 | `DB_PATH` | Ruta de la base (con disco persistente: `/data/auditorias.db`) |
 
 ## Comprobar que quedó bien publicado
@@ -53,6 +55,6 @@ El `Dockerfile` funciona igual en Railway, Fly.io, Koyeb o un VPS: define `AUDIT
 4. Sube un audio corto en «Auditoría de calidad → Nueva». La primera vez el navegador descarga el reconocimiento de voz (necesita internet).
 
 ## Usuarios
-- **Administrador (ve todos los equipos):** `SUPERVISOR` · clave = `AUDITORIA_CLAVE_SUPERVISOR` (por defecto el DNI).
+- **Administrador (ve todos los equipos):** `SUPERVISOR` · clave = `AUDITORIA_CLAVE_SUPERVISOR`.
 - **Supervisores de equipo (cada uno ve solo a su gente):** usuario = su nombre en mayúsculas · clave = `python credenciales.py`.
-- **Asesores (solo Auditoría legal):** usuario = nombre en mayúsculas · clave = igual al usuario.
+- **Asesores (solo Auditoría legal):** usuario = nombre en mayúsculas · clave = igual al usuario (sirve para la demostración, no para personal real).

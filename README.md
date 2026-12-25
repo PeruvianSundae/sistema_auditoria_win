@@ -33,7 +33,7 @@ Ver **DESPLIEGUE.md** (GitHub + Render, `Dockerfile` y `render.yaml` incluidos).
 | `datos/` | Excel de origen y base semilla `auditorias_seed.db` |
 
 ## Qué está validado y qué no
-- ✅ Motor de reglas = Excel (600/600). Base, historial, login/roles, pauta (mecánica), asesores y perfil: 19 pruebas automáticas.
+- ✅ Motor de reglas = Excel (600/600). Base, historial, login/roles, pauta (mecánica), asesores y perfil: con pruebas automáticas.
 - ⚠️ **Sin validar con llamadas reales:** el extractor y la comparación con la pauta. Las conversaciones de ejemplo las escribió el equipo.
 - ⚠️ La pauta incluida es un **ejemplo**: reemplazarla por la real (Pauta de contrato → Importar desde texto).
 - ⚠️ La transcripción en el navegador (Whisper) se implementó pero **no pudo probarse con un audio real** en el entorno de desarrollo (sin internet).
